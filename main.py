@@ -235,7 +235,7 @@ def main():
     adapter = HTTPAdapter(max_retries=retry)
     # Применяет политики подключения к обоим типам запросов
     session.mount('https://',adapter)
-    session.mount('https://',adapter)
+    session.mount('http://',adapter)
     
     for url_on in url_hh:
         try:  

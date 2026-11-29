@@ -6,16 +6,17 @@ import traceback
 
 from config import *
 
-def send_text(text, source_url):
-    send_response = requests.post(SERVER, text, headers={
+def send_text(html, source_url):
+    send_response = requests.post(SERVER, json={
+        'source_url': source_url,
+        'html': html
+    }, headers={
 
-        "Content-Type": "text/html; charset=utf-8",
         "Authorization": f"Bearer {SECRET}",
-        "X-Source-URL": source_url
     },
-    timeout=30)
-    print(send_response.status_code)
-    print(send_response.text)
+    timeout=(5, 120))
+    send_response.raise_for_status()
+    print("Receiver response:", send_response.json())
 def main():
 
     url_hh = [f'https://spb.hh.ru/search/vacancy?ored_clusters=true&area=2&search_field=name&search_field=company_name&search_field=description&enable_snippets=false&hhtmSourceLabel=vacancy_search_list&text=python&accept_temporary=false&experience=noExperience&experience=between1And3&page={i}' for i in range (1,4)]

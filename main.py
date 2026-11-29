@@ -4,8 +4,8 @@ import re
 import psycopg2
 import os
 import pandas as pd
-import time
-import asyncio
+# Создает аутентификацию при передаче
+import hmac
 from datetime import date, timedelta
 from random import randint
 from sqlalchemy import create_engine
@@ -18,8 +18,14 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from fastapi import FastAPI, Request, Header, HTTPException, BackgroundTasks
+from pydantic import BaseModel, Field
 
 app = FastAPI()
+
+class HMTLtext(BaseModel):
+    source_url: str
+    html: str = Field(min_length=1)
+
 
 TOKEN = os.environ.get('TOKEN')
 CHAT_ID = os.environ.get('CHAT_ID')
@@ -239,16 +245,23 @@ def main(raw_html):
         traceback.print_exc()
         send_text(msg)
 # Использую асинхронность, чтобы русская часть не блокировалась
-@app.post("/hh")
-async def hhgg(request,background_tasks, authorization = Header(None)):
-    if authorization != f"Bearer {SECRET}":
+@app.post("/hh", status_code=202)
+# Типизация обязательна
+async def hhgg(data: HTMLtext,
+    background_tasks: BackgroundTasks,
+    authorization: str = Header(default="")):
+
+    expected = f"Bearer {SECRET}"
+    if not authorization or not hmac.compare_digest(authorization, expected):
         raise HTTPException(status_code=401, 
                             detail={'message':"Ты даже не гражданин"}, headers={"User-Authentification-Error":"Incorrect values"})
     
     # Ожидает сбора всех данных
-    html = (await request.body()).decode('utf-8')
+    # html = await request.json()
 
-    background_tasks.add_task(main, html)
 
-    return {"status":"ok"}
+    background_tasks.add_task(main, data.html)
+
+    return {"status":"ok",
+            'source_url': data.source_url}
 

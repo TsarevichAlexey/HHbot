@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field
 
 app = FastAPI()
 
-class HMTLtext(BaseModel):
+class HTMLtext(BaseModel):
     source_url: str
     html: str = Field(min_length=1)
 

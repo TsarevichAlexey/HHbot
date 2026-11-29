@@ -14,6 +14,7 @@ def send_text(html, source_url):
 
         "Authorization": f"Bearer {SECRET}",
     },
+    verify="/root/hh/server.crt",
     timeout=(5, 120))
     send_response.raise_for_status()
     print("Receiver response:", send_response.json())

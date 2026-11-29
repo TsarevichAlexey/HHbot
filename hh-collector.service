@@ -1,0 +1,8 @@
+[Unit]
+Description=HH HTML Collector
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/root/hh
+ExecStart=/root/hh/venv/bin/python /root/hh/parser.py

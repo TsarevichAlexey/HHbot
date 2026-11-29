@@ -1,0 +1,11 @@
+[Unit]
+Description=HH Collector Random Schedule
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=1h
+RandomizedDelaySec=4h
+Unit=hh-collector.service
+
+[Install]
+WantedBy=timers.target

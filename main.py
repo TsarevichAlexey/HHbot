@@ -5,18 +5,21 @@ import psycopg2
 import os
 import pandas as pd
 import time
+import asyncio
 from datetime import date, timedelta
 from random import randint
 from sqlalchemy import create_engine
 
-from requests.adapters import HTTPAdapter
-from urllib3.util.retry import Retry
 
 from config import *
 
 import traceback
 from dotenv import load_dotenv
 load_dotenv()
+
+from fastapi import FastAPI, Request, Header, HTTPException, BackgroundTasks
+
+app = FastAPI()
 
 TOKEN = os.environ.get('TOKEN')
 CHAT_ID = os.environ.get('CHAT_ID')
@@ -47,7 +50,7 @@ def telegram_bot(df_jobs):
             response = requests.post(url,data=payload,timeout=10)
             if response.status_code != 200:
                 print(f'API ERROR: {response.status_code} {response.text}')
-    except:
+    except Exception as e:
         print(f"Ошибка: {type(e).__name__}: {e}")
         traceback.print_exc()
 def parse_hh_raw_page(raw_html):
@@ -176,6 +179,8 @@ def to_db(df:pd.DataFrame,pastdate:date):
         engine = create_engine (f'postgresql+psycopg2://{DB_User}:{DB_password}@{DB_host}:{DB_port}/{DB_name}',
                                 pool_pre_ping=True, # Важные части для разбора
                                 connect_args={"options": "-c statement_timeout=15000"},)
+        df = df[df['employment'] != 'Полная занятость']
+        df = df[df['schedule'] != 'Полный день']
         if vacancies is None:
             df.to_sql(name='it',
                     con=engine,
@@ -190,8 +195,6 @@ def to_db(df:pd.DataFrame,pastdate:date):
 
             #ВАЖНО
             df = df[~df['id'].isin(exist_vacancies['id'])]
-            df = df[df['employment'] != 'Полная занятость']
-            df = df[df['schedule'] != 'Полный день']
 
             df.to_sql(name='it',
                     con=engine,
@@ -207,83 +210,45 @@ def to_db(df:pd.DataFrame,pastdate:date):
         traceback.print_exc()
         return pd.DataFrame()
 
-def main():
-    url_hh = [f'https://spb.hh.ru/search/vacancy?ored_clusters=true&area=2&search_field=name&search_field=company_name&search_field=description&enable_snippets=false&hhtmSourceLabel=vacancy_search_list&text=python&accept_temporary=false&experience=noExperience&experience=between1And3&page={i}' for i in range (1,4)]
-
-    # блокирует, если использовать обычный get
-    # Добавляет полный набор заголовков
-
-    # Создает TCP соединение, которое хранит куки и заголовки, 
-    # позволяет добавить настройки
+def main(raw_html):
     
-    session = requests.Session()
+    try:  
+        parsed_jobs = parse_hh_raw_page(raw_html)
 
-    # Политика повторных подключений
-    retry =  Retry( 
-        total =3, # 3 повтора
-        connect = 3, # 3 повтора на ошибки соединения
-        backoff_factor = 1.5, # экспоненциальная пауза между попытками
-        status_forcelist=[429, 500, 502, 503, 504],  # на какие HTTP-коды повторять
-    )
-    session.headers.update({
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-    "Accept-Language": "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7", 
-        })
-    
+        df = pd.DataFrame(parsed_jobs)
+        # print (df.head())
 
-    adapter = HTTPAdapter(max_retries=retry)
-    # Применяет политики подключения к обоим типам запросов
-    session.mount('https://',adapter)
-    session.mount('http://',adapter)
-    
-    for url_on in url_hh:
-        try:  
-            response = session.get(url_on, timeout=30)
+        today = date.today()
+
+        df['adding_date'] = today
+        df['id'] = pd.to_numeric(df['id'],errors='coerce').astype('Int64')
+
+
+        delta = timedelta(days=5)
+        past_date = today - delta
+
+        df_jobs = to_db(df,past_date)
+        if len(df_jobs) !=0:
             
-            parsed_jobs = parse_hh_raw_page(response.text)
+            telegram_bot(df_jobs)
+        else: pass
+    
+    except Exception as e:
+        msg = f"❌ Ошибка в main()\nURL: \n{type(e).__name__}: {e}"
+        print(msg)
+        traceback.print_exc()
+        send_text(msg)
+# Использую асинхронность, чтобы русская часть не блокировалась
+@app.post("/hh")
+async def hhgg(request,background_tasks, authorization = Header(None)):
+    if authorization != f"Bearer {SECRET}":
+        raise HTTPException(status_code=401, 
+                            detail={'message':"Ты даже не гражданин"}, headers={"User-Authentification-Error":"Incorrect values"})
+    
+    # Ожидает сбора всех данных
+    html = (await request.body()).decode('utf-8')
 
-            df = pd.DataFrame(parsed_jobs)
-            # print (df.head())
+    background_tasks.add_task(main, html)
 
-            today = date.today()
+    return {"status":"ok"}
 
-            df['adding_date'] = today
-            df['id'] = pd.to_numeric(df['id'],errors='coerce').astype('Int64')
-
-
-            delta = timedelta(days=5)
-            past_date = today - delta
-
-            df_jobs = to_db(df,past_date)
-            if len(df_jobs) !=0:
-                # print(df_jobs.iloc[:].to_string())
-                
-                telegram_bot(df_jobs)
-            else: pass
-        except requests.exceptions.ConnectionError as e:
-            msg =  f"⚠️ Соединение оборвано\nURL: {url_on}\n{type(e).__name__}: {e}"
-            print(msg)
-            send_text(msg)
-            continue
-        except requests.exceptions.Timeout:
-            msg = f"⏱ Таймаут запроса\nURL: {url_on}"
-            print(msg)
-            send_text(msg)
-            continue
-        except Exception as e:
-            msg = f"❌ Ошибка в main()\nURL: {url_on}\n{type(e).__name__}: {e}"
-            print(msg)
-            traceback.print_exc()
-            send_text(msg)
-            continue
-
-def run():
-    try:
-        while True:
-            pause = randint(1,5)
-            main()
-            time.sleep(pause*ONE_HOUR)
-    except KeyboardInterrupt:
-        print('Программа остановлена')
-run()
